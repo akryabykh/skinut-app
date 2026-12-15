@@ -1,3 +1,5 @@
+import { getCurrency } from "@/lib/currencies";
+
 export type Person = {
   id: string;
   name: string;
@@ -56,155 +58,78 @@ export type PersonalCost = {
   amount: number;
 };
 
-const MONEY_EPSILON = 0.009;
+function scale(currency: string) { return 10 ** (getCurrency(currency)?.display_decimals ?? 2); }
 
-/**
- * Convert an expense's amount to the project's primary currency.
- * Pre-Block-4 records have neither `currency` nor `exchange_rate_used`
- * and are treated as already-in-primary (multiplier 1).
- *
- * Note: split-calculator never sees the project's primary currency code
- * directly — the conversion only relies on the multiplier captured on the
- * expense at save time. This keeps historical math stable when fx rates
- * change later.
- */
-export function toPrimary(expense: Expense): number {
-  const rate =
-    typeof expense.exchange_rate_used === "number" &&
-    Number.isFinite(expense.exchange_rate_used) &&
-    expense.exchange_rate_used > 0
-      ? expense.exchange_rate_used
-      : 1;
-  return Number(expense.amount) * rate;
+export function toPrimary(expense: Expense, currency?: string): number {
+  const rate = Number.isFinite(expense.exchange_rate_used) && (expense.exchange_rate_used ?? 0) > 0 ? expense.exchange_rate_used! : 1;
+  const value = Number(expense.amount) * rate;
+  return currency ? Math.round((value + Number.EPSILON) * scale(currency)) / scale(currency) : value;
+}
+export function getTotalAmount(expenses: Expense[], currency = "RUB"): number {
+  const unit = scale(currency);
+  return expenses.reduce((sum, expense) => sum + Math.round(toPrimary(expense, currency) * unit), 0) / unit;
 }
 
-export function getTotalAmount(expenses: Expense[]): number {
-  return expenses.reduce((sum, expense) => sum + toPrimary(expense), 0);
+/** Largest remainder allocation in integer minor units. Stable tie order
+ * ensures the same remainder goes to the same person in every view. */
+function shares(expense: Expense, people: Set<string>, currency: string): Map<string, number> {
+  const ids = [...new Set(expense.participantIds ?? [])].filter(id => people.has(id));
+  const result = new Map<string, number>();
+  if (!ids.length) return result;
+  let weights = ids.map(id => {
+    const value = expense.shares?.[id];
+    return Number.isFinite(value) && (value ?? 0) > 0 ? value! : 0;
+  });
+  if (!weights.some(w => w > 0)) weights = ids.map(() => 1);
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  const amount = Math.round(toPrimary(expense, currency) * scale(currency));
+  const parts = ids.map((id, i) => {
+    const exact = amount * weights[i] / totalWeight;
+    return { id, units: Math.floor(exact), remainder: exact - Math.floor(exact), index: i };
+  });
+  let remaining = amount - parts.reduce((sum, part) => sum + part.units, 0);
+  const ranked = [...parts].sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  for (const part of ranked) { if (remaining-- > 0) part.units++; }
+  for (const part of parts) result.set(part.id, part.units);
+  return result;
 }
 
-/**
- * Resolves how much each participant owes for a single expense.
- * Returns a map of participantId → amount in the project's primary currency.
- *
- * Two modes:
- *  - `shares` is defined and at least one participant has weight > 0
- *    → weighted split: each participant pays `amount * (weight / totalWeight)`
- *    Participants in `participantIds` without an entry in `shares`
- *    (or with weight 0) get 0 — they're listed but don't pay.
- *  - otherwise → equal split across `participantIds`.
- *
- * `validIds` filters out participants whose Person was removed.
- */
-function shareBreakdown(expense: Expense, validIds: string[]): Map<string, number> {
-  const out = new Map<string, number>();
-  if (!validIds.length) return out;
-
-  const amount = toPrimary(expense);
-  const shares = expense.shares;
-
-  if (shares && typeof shares === "object") {
-    let totalWeight = 0;
-    for (const id of validIds) {
-      const w = shares[id];
-      if (typeof w === "number" && Number.isFinite(w) && w > 0) {
-        totalWeight += w;
-      }
-    }
-    if (totalWeight > 0) {
-      for (const id of validIds) {
-        const w = shares[id];
-        const weight =
-          typeof w === "number" && Number.isFinite(w) && w > 0 ? w : 0;
-        out.set(id, amount * (weight / totalWeight));
-      }
-      return out;
-    }
-    // Falls through to equal split if all weights are 0 / invalid.
+export function calculatePersonalCosts(people: Person[], expenses: Expense[], currency = "RUB"): PersonalCost[] {
+  const costs = new Map(people.map(person => [person.id, 0]));
+  const ids = new Set(costs.keys());
+  for (const expense of expenses) {
+    if (!ids.has(expense.payerId)) continue;
+    for (const [id, units] of shares(expense, ids, currency)) costs.set(id, costs.get(id)! + units);
   }
-
-  const equal = amount / validIds.length;
-  for (const id of validIds) out.set(id, equal);
-  return out;
+  return people.map(person => ({ personId: person.id, amount: (costs.get(person.id) ?? 0) / scale(currency) }));
 }
-
-export function calculatePersonalCosts(people: Person[], expenses: Expense[]): PersonalCost[] {
-  const costs = new Map(people.map((person) => [person.id, 0]));
-
-  expenses.forEach((expense) => {
-    const participantIds = expense.participantIds.filter((id) => costs.has(id));
-    if (!participantIds.length) {
-      return;
-    }
-    const breakdown = shareBreakdown(expense, participantIds);
-    breakdown.forEach((value, personId) => {
-      costs.set(personId, (costs.get(personId) ?? 0) + value);
-    });
-  });
-
-  return people.map((person) => ({
-    personId: person.id,
-    amount: Math.round((costs.get(person.id) ?? 0) * 100) / 100,
-  }));
+export function calculateBalances(people: Person[], expenses: Expense[], currency = "RUB"): PersonalCost[] {
+  const unit = scale(currency);
+  const balances = new Map(calculatePersonalCosts(people, expenses, currency).map(cost => [cost.personId, -Math.round(cost.amount * unit)]));
+  const ids = new Set(balances.keys());
+  for (const expense of expenses) {
+    if (!ids.has(expense.payerId) || !shares(expense, ids, currency).size) continue;
+    balances.set(expense.payerId, balances.get(expense.payerId)! + Math.round(toPrimary(expense, currency) * unit));
+  }
+  return people.map(person => ({ personId: person.id, amount: (balances.get(person.id) ?? 0) / unit }));
 }
-
-export function calculateTransfers(people: Person[], expenses: Expense[]): Transfer[] {
-  const balances = new Map(people.map((person) => [person.id, 0]));
-
-  expenses.forEach((expense) => {
-    const amount = toPrimary(expense);
-    const participantIds = expense.participantIds.filter((id) => balances.has(id));
-    if (!participantIds.length || !balances.has(expense.payerId)) {
-      return;
-    }
-
-    balances.set(expense.payerId, (balances.get(expense.payerId) ?? 0) + amount);
-
-    const breakdown = shareBreakdown(expense, participantIds);
-    breakdown.forEach((value, personId) => {
-      balances.set(personId, (balances.get(personId) ?? 0) - value);
-    });
-  });
-
-  const debtors: Array<{ personId: string; amount: number }> = [];
-  const creditors: Array<{ personId: string; amount: number }> = [];
-
-  balances.forEach((balance, personId) => {
-    const rounded = Math.round(balance * 100) / 100;
-    if (rounded < -MONEY_EPSILON) {
-      debtors.push({ personId, amount: Math.abs(rounded) });
-    }
-    if (rounded > MONEY_EPSILON) {
-      creditors.push({ personId, amount: rounded });
-    }
-  });
-
+export function calculateTransfers(people: Person[], expenses: Expense[], currency = "RUB"): Transfer[] {
+  const unit = scale(currency);
+  const balances = calculateBalances(people, expenses, currency);
+  const debtors = balances.filter(b => b.amount < 0).map(b => ({ id: b.personId, units: -Math.round(b.amount * unit) }));
+  const creditors = balances.filter(b => b.amount > 0).map(b => ({ id: b.personId, units: Math.round(b.amount * unit) }));
   const transfers: Transfer[] = [];
-  let debtorIndex = 0;
-  let creditorIndex = 0;
-
-  while (debtorIndex < debtors.length && creditorIndex < creditors.length) {
-    const debtor = debtors[debtorIndex];
-    const creditor = creditors[creditorIndex];
-    const amount = Math.min(debtor.amount, creditor.amount);
-
-    if (amount > MONEY_EPSILON) {
-      transfers.push({
-        from: debtor.personId,
-        to: creditor.personId,
-        amount: Math.round(amount * 100) / 100,
-      });
-    }
-
-    debtor.amount = Math.round((debtor.amount - amount) * 100) / 100;
-    creditor.amount = Math.round((creditor.amount - amount) * 100) / 100;
-
-    if (debtor.amount <= MONEY_EPSILON) {
-      debtorIndex += 1;
-    }
-    if (creditor.amount <= MONEY_EPSILON) {
-      creditorIndex += 1;
-    }
+  // Clear exact matches first; remaining matching is greedy, not a promise
+  // of a globally minimum transfer count (which requires combinatorial search).
+  for (const debtor of debtors) {
+    const match = creditors.find(c => c.units > 0 && c.units === debtor.units);
+    if (match) { transfers.push({ from: debtor.id, to: match.id, amount: debtor.units / unit }); match.units = 0; debtor.units = 0; }
   }
-
+  for (const debtor of debtors) for (const creditor of creditors) {
+    const amount = Math.min(debtor.units, creditor.units);
+    if (amount <= 0) continue;
+    transfers.push({ from: debtor.id, to: creditor.id, amount: amount / unit });
+    debtor.units -= amount; creditor.units -= amount;
+  }
   return transfers;
 }

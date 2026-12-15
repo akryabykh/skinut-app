@@ -62,7 +62,9 @@ export function GuestImportBanner() {
     });
   }
 
+  function handleDismiss() { setVisible(false); }
   function handleDiscard() {
+    if (!window.confirm("Удалить локальный расчёт с этого устройства? Сначала сохраните его как проект, если он нужен.")) return;
     clearGuestState();
     setVisible(false);
   }
@@ -132,13 +134,13 @@ export function GuestImportBanner() {
               onClick={handleDiscard}
               disabled={isPending}
             >
-              Не сохранять
+              Удалить локальный расчёт
             </Button>
           </div>
         </div>
         <button
           type="button"
-          onClick={handleDiscard}
+          onClick={handleDismiss}
           disabled={isPending}
           aria-label="Закрыть"
           className="shrink-0 -mt-1 -mr-1 inline-flex h-8 w-8 items-center justify-center rounded-full text-muted hover:bg-white hover:text-ink transition-colors disabled:opacity-50"

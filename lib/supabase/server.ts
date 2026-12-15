@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
+import { cache } from "react";
 import { publicConfig } from "@/lib/public-config";
 import type { Database } from "@/lib/database.types";
 
@@ -11,7 +12,7 @@ import type { Database } from "@/lib/database.types";
 // Reads the user session from request cookies. In Server Components,
 // setAll() will throw (cookies are read-only there) — that's expected:
 // session refresh is handled in middleware.ts on the same request.
-export async function createSupabaseServerClient() {
+export const createSupabaseServerClient = cache(async () => {
   const cookieStore = await cookies();
 
   return createServerClient<Database>(
@@ -35,4 +36,10 @@ export async function createSupabaseServerClient() {
       },
     },
   );
-}
+});
+
+export const getCurrentUser = cache(async () => {
+  const supabase = await createSupabaseServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  return user;
+});

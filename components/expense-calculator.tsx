@@ -425,16 +425,16 @@ export function ExpenseCalculator({
   }, [getPersonName, state.expenseSort, state.expenses]);
 
   const transfers = useMemo(
-    () => calculateTransfers(state.people, state.expenses),
-    [state.people, state.expenses],
+    () => calculateTransfers(state.people, state.expenses, primaryCurrency),
+    [state.people, state.expenses, primaryCurrency],
   );
   const personalCosts = useMemo(
-    () => calculatePersonalCosts(state.people, state.expenses),
-    [state.people, state.expenses],
+    () => calculatePersonalCosts(state.people, state.expenses, primaryCurrency),
+    [state.people, state.expenses, primaryCurrency],
   );
   const totalAmountPrimary = useMemo(
-    () => getTotalAmount(state.expenses),
-    [state.expenses],
+    () => getTotalAmount(state.expenses, primaryCurrency),
+    [state.expenses, primaryCurrency],
   );
 
   // Aggregate spend per category, in primary currency.
@@ -445,7 +445,7 @@ export function ExpenseCalculator({
         expense.category && isCategoryId(expense.category)
           ? expense.category
           : DEFAULT_CATEGORY;
-      totals.set(cat, (totals.get(cat) ?? 0) + toPrimary(expense));
+      totals.set(cat, (totals.get(cat) ?? 0) + toPrimary(expense, primaryCurrency));
     }
     return CATEGORIES.map((c) => ({
       category: c,
@@ -478,7 +478,7 @@ export function ExpenseCalculator({
   const paidByPerson = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of state.expenses) {
-      map.set(e.payerId, (map.get(e.payerId) ?? 0) + toPrimary(e));
+      map.set(e.payerId, (map.get(e.payerId) ?? 0) + toPrimary(e, primaryCurrency));
     }
     return state.people
       .map((p) => ({
@@ -604,7 +604,9 @@ export function ExpenseCalculator({
     }
 
     const cleanExpenseName = expenseName.trim();
-    if (!cleanExpenseName || Number.isNaN(amount) || amount <= 0) return;
+    if (!cleanExpenseName || !Number.isFinite(amount) || amount <= 0 || amount > 1e12) {
+      showToast("Введите сумму от 0 до 1 триллиона", "error"); return;
+    }
 
     const isEditing = editingExpenseId !== null;
     const existing = isEditing
@@ -653,6 +655,8 @@ export function ExpenseCalculator({
         }
         setIsAddingExpense(false);
       }
+    } else if (expenseCurrency === primaryCurrency) {
+      exchangeRate = 1;
     } else if (isEditing && existing) {
       exchangeRate = existing.exchange_rate_used ?? 1;
     }
@@ -1453,7 +1457,7 @@ export function ExpenseCalculator({
                               <span className="text-[0.76rem] text-muted font-mono tabular-nums whitespace-nowrap">
                                 ≈{" "}
                                 {formatMoney(
-                                  toPrimary(expense),
+                                  toPrimary(expense, primaryCurrency),
                                   primaryCurrency,
                                   { compact: true },
                                 )}

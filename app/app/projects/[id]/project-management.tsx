@@ -19,6 +19,7 @@ import {
   fetchCurrentRate,
   updateProjectCurrencies,
 } from "../actions";
+import { rateToDisplayForm, formatRate } from "@/lib/rate-format";
 import { CURRENCIES, getCurrency } from "@/lib/currencies";
 import { getCategory } from "@/lib/categories";
 import {
@@ -77,13 +78,6 @@ function pluralExpenses(n: number): string {
 // user-facing inverse "1 primary = X secondary" form. We round to a
 // reasonable number of significant digits so the input doesn't show
 // hideous floating-point noise like 0.4000000000000001.
-function rateToDisplayForm(rateSecondaryToPrimary: number): string {
-  const inverse = 1 / rateSecondaryToPrimary;
-  if (!Number.isFinite(inverse) || inverse <= 0) return "";
-  // 4 sig-figs is enough for everyday rates; tweak if a currency pair
-  // needs more (e.g. 1 JPY = 0.0066 USD already round-trips fine).
-  return inverse.toPrecision(4).replace(/\.?0+$/, "");
-}
 
 function memberLabel(m: MemberInfo): string {
   return m.display_name ?? m.email ?? "Без имени";
@@ -109,7 +103,7 @@ function buildCsv(
   ];
   const rows = expenses.map((e) => {
     const cat = getCategory(e.category);
-    const inPrimary = toPrimary(e);
+    const inPrimary = toPrimary(e, primaryCurrency);
     return [
       e.createdAt ? new Date(e.createdAt).toLocaleDateString("ru-RU") : "",
       e.name,
@@ -249,7 +243,7 @@ export function ProjectManagement({
 
   // Удобный форматтер «X secondary» для market-rate подсказки.
   function formatInverseAsSecondary(rateSecondaryToPrimary: number): string {
-    return (1 / rateSecondaryToPrimary).toPrecision(4).replace(/\.?0+$/, "");
+    return formatRate(1 / rateSecondaryToPrimary);
   }
 
   async function handleCurrenciesSubmit(event: FormEvent<HTMLFormElement>) {
@@ -513,7 +507,7 @@ export function ProjectManagement({
           </h2>
           <p className="text-[0.92rem] text-muted leading-snug mb-5">
             Основная — в ней считаются итоги. Дополнительная — для трат в
-            другой стране. Курс зафиксирован на момент создания траты.
+            другой стране. Курс единый для проекта. Его изменение пересчитает траты.
           </p>
           <form onSubmit={handleCurrenciesSubmit} className="grid gap-3">
             <input type="hidden" name="projectId" value={projectId} />
@@ -612,7 +606,7 @@ export function ProjectManagement({
                     Эквивалент: 1{" "}
                     {secondaryInfo?.symbol ?? selectedSecondary} ={" "}
                     <span className="font-mono tabular-nums">
-                      {inputAsStoredRate.toPrecision(4).replace(/\.?0+$/, "")}
+                      {formatRate(inputAsStoredRate)}
                     </span>{" "}
                     {primaryInfo?.symbol ?? selectedPrimary}
                   </span>

@@ -101,7 +101,7 @@ export default async function HomePage() {
           </div>
           <p className="text-[0.85rem] text-muted pt-1">
             {isAuthenticated
-              ? "Без рекламы. Данные хранятся только у вас."
+              ? "Без рекламы. Проекты сохраняются в облаке и доступны на ваших устройствах."
               : "Без рекламы. Создайте расчёт без регистрации — поделитесь ссылкой, любой откроет и внесёт траты."}
           </p>
         </div>
@@ -140,7 +140,7 @@ export default async function HomePage() {
           <FeatureCard
             icon={<CheckCircle2 size={18} aria-hidden="true" />}
             title="Получите переводы"
-            description="Приложение само посчитает минимальные взаиморасчёты."
+            description="Приложение само посчитает удобные взаиморасчёты."
           />
         </div>
       </section>
