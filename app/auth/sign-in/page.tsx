@@ -1,17 +1,19 @@
+import { safeNextPath } from "@/lib/auth-return";
 import { redirect } from "next/navigation";
 import { Brand } from "@/components/brand";
 import { Card } from "@/components/ui/card";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SignInForm } from "./sign-in-form";
 
-export default async function SignInPage() {
+export default async function SignInPage({ searchParams }: { searchParams?: Promise<{ next?: string }> }) {
+  const next = safeNextPath((await searchParams)?.next);
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   if (user) {
-    redirect("/account");
+    redirect(next);
   }
 
   return (
@@ -29,7 +31,7 @@ export default async function SignInPage() {
         <p className="text-[0.95rem] text-muted leading-snug mt-2 mb-6">
           Войдите, чтобы продолжить вести свои проекты и историю трат.
         </p>
-        <SignInForm />
+        <SignInForm next={next} />
       </Card>
     </main>
   );

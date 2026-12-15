@@ -6,7 +6,7 @@
 //   "A 'use server' file can only export async functions, found object."
 
 export type AuthFormState = {
-  status: "idle" | "error" | "needs_confirmation";
+  status: "idle" | "error" | "needs_confirmation" | "success";
   message: string | null;
   fieldErrors: Record<string, string>;
 };

@@ -1,6 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useProjectRealtime } from "@/lib/use-project-realtime";
+import type { ProjectSnapshot } from "@/lib/project-data";
+import { createProjectCopy } from "@/app/app/projects/draft-actions";
 import {
   FormEvent,
   useCallback,
@@ -83,6 +87,10 @@ type ExpenseCalculatorProps = {
   projectId?: string;
   initialName?: string;
   initialUpdatedAt?: string;
+  initialSnapshot?: ProjectSnapshot;
+  userId?: string;
+  onSnapshot?: (snapshot: ProjectSnapshot) => void;
+  onAccessLost?: () => void;
   initialPayload?: Partial<ProjectState>;
   canEdit?: boolean;
   primaryCurrency?: string;
@@ -211,12 +219,15 @@ export function ExpenseCalculator({
   projectId,
   initialName,
   initialUpdatedAt,
+  initialSnapshot,
+  onSnapshot,
+  onAccessLost,
   initialPayload,
   canEdit = true,
-  primaryCurrency = DEFAULT_PRIMARY_CURRENCY,
-  secondaryCurrency = null,
+  primaryCurrency: initialPrimary = DEFAULT_PRIMARY_CURRENCY,
+  secondaryCurrency: initialSecondary = null,
   shareToken = null,
-  currentRate = null,
+  currentRate: initialRate = null,
   userDisplayName,
   userAvatarUrl = null,
   userEmail,
@@ -230,7 +241,15 @@ export function ExpenseCalculator({
   // Anon project counts as «server-backed» for state-init purposes: we
   // already have an initialPayload from RPC, no localStorage round-trip.
   const isServerBacked = isOwnedProject || isAnonProject;
-  const isReadOnly = !canEdit;
+  const router = useRouter();
+  const [primaryCurrency, setPrimaryCurrency] = useState(initialPrimary);
+  const [secondaryCurrency, setSecondaryCurrency] = useState(initialSecondary);
+  const [currentRate, setCurrentRate] = useState(initialRate);
+  const [access, setAccess] = useState(canEdit);
+  const [accessLost, setAccessLost] = useState(false);
+  const [pendingRemote, setPendingRemote] = useState<ProjectSnapshot | null>(null);
+  const [copying, setCopying] = useState(false);
+  const isReadOnly = !access || accessLost;
   const hasSecondary = Boolean(secondaryCurrency);
 
   // Anon-mode expiry is bumped by the server on every save — we mirror
@@ -307,6 +326,8 @@ export function ExpenseCalculator({
       if (hasPending || pendingSnapshot.current) return;
       setSaveFailure(null);
       setSyncStatus("saved");
+      // The database notification may arrive before this save acknowledgement.
+      setTimeout(() => { void refresh(); }, 0);
       syncResetTimer.current = setTimeout(() => {
         setSyncStatus((current) => current === "saved" ? "idle" : current);
       }, 2000);
@@ -330,6 +351,46 @@ export function ExpenseCalculator({
 
   const peopleIds = useMemo(() => state.people.map((p) => p.id), [state.people]);
   const peopleIdsKey = peopleIds.join("|");
+  const previousPeople = useRef(peopleIds);
+  const remoteIdentity = useRef(initialSnapshot?.live_token);
+  const formDirty = Boolean(editingExpenseId || expenseName || expenseAmount || personName);
+  function applyRemote(snapshot: ProjectSnapshot) {
+    if (snapshot.can_edit && !saveQueue.current?.acceptVersion(snapshot.updated_at)) return;
+    remoteIdentity.current = snapshot.live_token;
+    setState(normalizeState({ ...snapshot.payload, projectName: snapshot.name } as Partial<ProjectState>));
+    setPrimaryCurrency(snapshot.primary_currency);
+    setSecondaryCurrency(snapshot.secondary_currency);
+    setCurrentRate(snapshot.manual_rate);
+    setAccess(snapshot.can_edit);
+    setAnonExpiresAtState(snapshot.expires_at);
+    setPendingRemote(null);
+    onSnapshot?.(snapshot);
+  }
+  const { connection, refresh } = useProjectRealtime(projectId ? { id: projectId } : anonToken ? { token: anonToken } : {}, initialSnapshot, snapshot => {
+    if (!snapshot) {
+      onAccessLost?.();
+      setAccessLost(true); setAccess(false); saveQueue.current?.stop();
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      return;
+    }
+    setAccess(snapshot.can_edit);
+    saveQueue.current?.setWritable(snapshot.can_edit);
+    if (!snapshot.can_edit && access) {
+      pendingSnapshot.current = null;
+      setSyncStatus("idle");
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+    }
+    const same = snapshot.updated_at === saveQueue.current?.currentVersion && snapshot.live_token === remoteIdentity.current;
+    if (same) { setPendingRemote(null); onSnapshot?.(snapshot); return; }
+    if (pendingSnapshot.current || saveQueue.current?.busy || syncStatus === "saving" || syncStatus === "error" || formDirty) {
+      setPendingRemote(snapshot); return;
+    }
+    applyRemote(snapshot);
+  });
+  useEffect(() => {
+    const target = window.location.hash;
+    if (target === "#expense-form" || target === "#summary") document.querySelector(target)?.scrollIntoView({ block: "start" });
+  }, []);
 
   // Guest (localStorage) mode: load saved state on mount. Anon-token
   // and owned projects are server-backed and hydrated from initialPayload.
@@ -351,14 +412,14 @@ export function ExpenseCalculator({
   }, [isServerBacked]);
 
   useEffect(() => {
-    setSelectedParticipantIds((prev) => {
-      const valid = prev.filter((id) => peopleIds.includes(id));
-      return valid.length ? valid : peopleIds;
+    const previousIds = previousPeople.current;
+    setSelectedParticipantIds(prev => {
+      if (!editingExpenseId && (prev.length === 0 || prev.length === previousIds.length)) return peopleIds;
+      return prev.filter(id => peopleIds.includes(id));
     });
-    setExpensePayer((current) =>
-      current && peopleIds.includes(current) ? current : "",
-    );
-  }, [peopleIdsKey, peopleIds]);
+    previousPeople.current = peopleIds;
+    setExpensePayer(current => current && peopleIds.includes(current) ? current : "");
+  }, [peopleIdsKey, peopleIds, editingExpenseId]);
 
   const persistState = useCallback(
     (nextState: ProjectState) => {
@@ -425,16 +486,16 @@ export function ExpenseCalculator({
   }, [getPersonName, state.expenseSort, state.expenses]);
 
   const transfers = useMemo(
-    () => calculateTransfers(state.people, state.expenses),
-    [state.people, state.expenses],
+    () => calculateTransfers(state.people, state.expenses, primaryCurrency),
+    [state.people, state.expenses, primaryCurrency],
   );
   const personalCosts = useMemo(
-    () => calculatePersonalCosts(state.people, state.expenses),
-    [state.people, state.expenses],
+    () => calculatePersonalCosts(state.people, state.expenses, primaryCurrency),
+    [state.people, state.expenses, primaryCurrency],
   );
   const totalAmountPrimary = useMemo(
-    () => getTotalAmount(state.expenses),
-    [state.expenses],
+    () => getTotalAmount(state.expenses, primaryCurrency),
+    [state.expenses, primaryCurrency],
   );
 
   // Aggregate spend per category, in primary currency.
@@ -445,13 +506,13 @@ export function ExpenseCalculator({
         expense.category && isCategoryId(expense.category)
           ? expense.category
           : DEFAULT_CATEGORY;
-      totals.set(cat, (totals.get(cat) ?? 0) + toPrimary(expense));
+      totals.set(cat, (totals.get(cat) ?? 0) + toPrimary(expense, primaryCurrency));
     }
     return CATEGORIES.map((c) => ({
       category: c,
       amount: Math.round((totals.get(c.id) ?? 0) * 100) / 100,
     })).filter((row) => row.amount > 0);
-  }, [state.expenses]);
+  }, [state.expenses, primaryCurrency]);
 
   const usedCategories = useMemo(() => {
     const used = new Set<string>();
@@ -478,7 +539,7 @@ export function ExpenseCalculator({
   const paidByPerson = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of state.expenses) {
-      map.set(e.payerId, (map.get(e.payerId) ?? 0) + toPrimary(e));
+      map.set(e.payerId, (map.get(e.payerId) ?? 0) + toPrimary(e, primaryCurrency));
     }
     return state.people
       .map((p) => ({
@@ -486,7 +547,7 @@ export function ExpenseCalculator({
         amount: Math.round((map.get(p.id) ?? 0) * 100) / 100,
       }))
       .sort((a, b) => b.amount - a.amount);
-  }, [state.expenses, state.people]);
+  }, [state.expenses, state.people, primaryCurrency]);
 
   const maxPaid = useMemo(
     () => paidByPerson.reduce((max, x) => Math.max(max, x.amount), 0),
@@ -604,7 +665,9 @@ export function ExpenseCalculator({
     }
 
     const cleanExpenseName = expenseName.trim();
-    if (!cleanExpenseName || Number.isNaN(amount) || amount <= 0) return;
+    if (!cleanExpenseName || !Number.isFinite(amount) || amount <= 0 || amount > 1e12) {
+      showToast("Введите сумму от 0 до 1 триллиона", "error"); return;
+    }
 
     const isEditing = editingExpenseId !== null;
     const existing = isEditing
@@ -653,6 +716,8 @@ export function ExpenseCalculator({
         }
         setIsAddingExpense(false);
       }
+    } else if (expenseCurrency === primaryCurrency) {
+      exchangeRate = 1;
     } else if (isEditing && existing) {
       exchangeRate = existing.exchange_rate_used ?? 1;
     }
@@ -818,6 +883,7 @@ export function ExpenseCalculator({
           ) : null}
           {isAnonProject ? (
             <AnonExpiryBanner
+              token={anonToken}
               expiresAt={anonExpiresAtState}
               isAuthenticated={anonIsAuthenticated}
             />
@@ -827,6 +893,24 @@ export function ExpenseCalculator({
         </>
       )}
 
+      {isServerBacked ? <div className="flex flex-wrap gap-3 items-center mb-4 text-sm" role="status">
+        <span className={connection === "live" ? "text-muted" : "text-danger"}>{connection === "live" ? "Обновления подключены" : connection === "connecting" ? "Подключаем живые обновления…" : connection === "offline" ? "Нет соединения" : "Живые обновления недоступны"}</span>
+        {isAnonProject ? <SyncIndicator status={syncStatus} /> : null}
+        {connection === "error" ? <button className="underline text-accent" onClick={() => { void refresh(); }}>Проверить обновления</button> : null}
+        {anonToken ? <Button variant="secondary" size="sm" onClick={async () => {
+          try { await navigator.clipboard.writeText(`${window.location.origin}/p/${anonToken}`); showToast("Ссылка для редактирования скопирована"); }
+          catch { showToast("Скопируйте ссылку из адресной строки", "error"); }
+        }}>Пригласить редактировать</Button> : null}
+      </div> : null}
+      {accessLost ? <p role="alert" className="mb-4 rounded-card border border-danger/30 p-4">Доступ к расчёту отозван или проект удалён. Новые изменения недоступны. Скопируйте свои несохранённые данные, если они нужны.</p> : null}
+      {pendingRemote && !saveFailure ? <div role="status" className="mb-4 rounded-card border border-line bg-white p-4">
+        <p>В проекте есть новые изменения. Ваш ввод сохранён на экране.</p>
+        <Button variant="secondary" size="sm" className="mt-2" onClick={async () => {
+          if (saveQueue.current?.busy || pendingSnapshot.current) { showToast("Дождитесь сохранения текущих правок", "error"); return; }
+          const ok = !formDirty || await confirm({ title: "Загрузить новые данные?", description: "Незавершённый ввод в форме будет очищен. Сначала добавьте трату, если хотите сохранить его.", confirmLabel: "Обновить расчёт" });
+          if (ok) { resetExpenseForm(); setPersonName(""); applyRemote(pendingRemote); }
+        }}>Загрузить новые изменения</Button>
+      </div> : null}
       {/* === Project actions bar — sync state + share + settings === */}
       {isOwnedProject && projectId ? (
         <div className="flex items-center justify-between gap-3 mb-6 flex-wrap">
@@ -837,7 +921,7 @@ export function ExpenseCalculator({
             <SyncIndicator status={syncStatus} />
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
-            {canEdit ? (
+            {!isReadOnly ? (
               <ShareProjectButton
                 projectId={projectId}
                 shareToken={shareToken}
@@ -866,6 +950,15 @@ export function ExpenseCalculator({
         <div role="alert" className="mb-6 rounded-control border border-danger/30 bg-[#FBEAE7] p-4">
           <p className="text-[0.93rem] text-ink">{saveFailure.message}</p>
           <div className="mt-3 flex flex-wrap gap-2">
+            <Button size="sm" disabled={copying} onClick={async () => {
+              setCopying(true);
+              try {
+                const copy = await createProjectCopy({ payload: state, primary: primaryCurrency, secondary: secondaryCurrency, rate: currentRate });
+                saveQueue.current?.stop(); if (saveTimer.current) clearTimeout(saveTimer.current);
+                setSyncStatus("saved"); router.push(copy.href);
+              } catch { showToast("Не удалось сохранить копию. Скачайте свои правки.", "error"); }
+              finally { setCopying(false); }
+            }}>{copying ? "Сохраняем копию…" : "Сохранить мои правки отдельным проектом"}</Button>
             <Button size="sm" onClick={() => {
               const url = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], { type: "application/json" }));
               const link = document.createElement("a");
@@ -943,7 +1036,7 @@ export function ExpenseCalculator({
           <Card className="!p-5">
             <SectionHeader
               icon={<Users size={16} aria-hidden="true" />}
-              title="Участники"
+              title="Люди в расчёте"
               meta={`${state.people.length} ${plural(
                 state.people.length,
                 "человек",
@@ -999,7 +1092,7 @@ export function ExpenseCalculator({
           </Card>
 
           {/* === Expense form === */}
-          <div ref={formRef}>
+          <div ref={formRef} id="expense-form">
           <Card className="!p-5">
             <SectionHeader
               icon={<Receipt size={16} aria-hidden="true" />}
@@ -1453,7 +1546,7 @@ export function ExpenseCalculator({
                               <span className="text-[0.76rem] text-muted font-mono tabular-nums whitespace-nowrap">
                                 ≈{" "}
                                 {formatMoney(
-                                  toPrimary(expense),
+                                  toPrimary(expense, primaryCurrency),
                                   primaryCurrency,
                                   { compact: true },
                                 )}
@@ -1503,7 +1596,7 @@ export function ExpenseCalculator({
           </Card>
 
           {/* === Summary === */}
-          <div ref={summaryRef}>
+          <div ref={summaryRef} id="summary">
             <Card className="!p-5 !bg-gradient-to-b from-white to-accent-soft/40">
               <SectionHeader
                 icon={<WalletCards size={16} aria-hidden="true" />}

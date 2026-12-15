@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, "..");
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 function loadTS(file, requireMock = require) {
   const module = { exports: {} };
-  const code = ts.transpileModule(read(file), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const code = ts.transpileModule(read(file), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
   vm.runInNewContext(code, { module, exports: module.exports, require: requireMock, console, setTimeout, clearTimeout });
   return module.exports;
 }
@@ -67,7 +67,7 @@ test("database migration: conflicts, link access, ownership, RPC permissions", a
     `);
     await db.exec(read("supabase/schema.sql"));
     const migrations = fs.readdirSync(path.join(root, "supabase/migrations")).sort();
-    for (const file of migrations.filter((f) => !f.startsWith("20261002"))) {
+    for (const file of migrations.filter((f) => f < "20261002")) {
       await db.exec(read(`supabase/migrations/${file}`));
     }
     const a = "00000000-0000-0000-0000-000000000001";

@@ -17,9 +17,10 @@ import { Clock } from "lucide-react";
 type Props = {
   expiresAt: string | null;
   isAuthenticated: boolean;
+  token?: string;
 };
 
-export function AnonExpiryBanner({ expiresAt, isAuthenticated }: Props) {
+export function AnonExpiryBanner({ expiresAt, isAuthenticated, token }: Props) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -64,14 +65,14 @@ export function AnonExpiryBanner({ expiresAt, isAuthenticated }: Props) {
         {!isAuthenticated ? (
           <p className="mt-1 text-[0.86rem]">
             <Link
-              href="/auth/sign-up"
+              href={token ? `/auth/sign-up?next=${encodeURIComponent(`/p/${token}`)}` : "/auth/sign-up"}
               className="font-semibold text-accent hover:text-accent-dark underline-offset-2 hover:underline"
             >
               Зарегистрируйтесь
             </Link>
             <span className="text-muted">
               {" "}
-              — расчёт сохранится навсегда, появится в «Моих проектах».
+              — после входа вернётесь сюда и сможете сохранить расчёт в свои проекты без срока хранения.
             </span>
           </p>
         ) : null}

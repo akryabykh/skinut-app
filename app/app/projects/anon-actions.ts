@@ -1,5 +1,6 @@
 "use server";
 
+import { projectPayloadSchema } from "@/lib/project-validation";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -35,6 +36,9 @@ export async function saveAnonProjectPayload(
   name?: string,
 ): Promise<SaveResult> {
   if (!token) throw new Error("Пустой token");
+  const checked = projectPayloadSchema.safeParse(payload);
+  if (!checked.success) return { ok: false, reason: "error", message: "Проверьте участников, суммы и валюты трат." };
+  payload = checked.data;
   const supabase = await createSupabaseServerClient();
   // Cast through unknown: payload arrives as the calculator's ProjectState
   // which is JSON-compatible at runtime but TS's Json union is narrower.

@@ -81,9 +81,9 @@ export default async function ProjectReportPage({
       )
     : [];
 
-  const transfers = calculateTransfers(people, expenses);
-  const personalCosts = calculatePersonalCosts(people, expenses);
-  const totalAmount = getTotalAmount(expenses);
+  const transfers = calculateTransfers(people, expenses, primary);
+  const personalCosts = calculatePersonalCosts(people, expenses, primary);
+  const totalAmount = getTotalAmount(expenses, primary);
 
   const nameOf = (personId: string): string =>
     people.find((p) => p.id === personId)?.name ?? "Участник";
@@ -95,7 +95,7 @@ export default async function ProjectReportPage({
       e.category && isCategoryId(e.category) ? e.category : DEFAULT_CATEGORY;
     categoryTotalsMap.set(
       cat,
-      (categoryTotalsMap.get(cat) ?? 0) + toPrimary(e),
+      (categoryTotalsMap.get(cat) ?? 0) + toPrimary(e, primary),
     );
   }
   const categoryTotals = CATEGORIES.map((c) => ({
@@ -106,7 +106,7 @@ export default async function ProjectReportPage({
   // Paid by each person, in primary.
   const paidMap = new Map<string, number>();
   for (const e of expenses) {
-    paidMap.set(e.payerId, (paidMap.get(e.payerId) ?? 0) + toPrimary(e));
+    paidMap.set(e.payerId, (paidMap.get(e.payerId) ?? 0) + toPrimary(e, primary));
   }
 
   return (
@@ -321,7 +321,7 @@ export default async function ProjectReportPage({
                       {isSecondary ? (
                         <span className="block text-[0.72rem] text-muted">
                           ≈{" "}
-                          {formatMoney(toPrimary(e), primary, {
+                          {formatMoney(toPrimary(e, primary), primary, {
                             compact: true,
                           })}
                         </span>

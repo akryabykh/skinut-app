@@ -83,8 +83,8 @@ export default async function PublicSharePage({
       )
     : [];
 
-  const transfers = calculateTransfers(people, expenses);
-  const totalAmount = getTotalAmount(expenses);
+  const transfers = calculateTransfers(people, expenses, primaryCurrency);
+  const totalAmount = getTotalAmount(expenses, primaryCurrency);
 
   // Aggregate by category for the public summary block.
   const categoryTotalsMap = new Map<string, number>();
@@ -93,7 +93,7 @@ export default async function PublicSharePage({
       e.category && isCategoryId(e.category) ? e.category : DEFAULT_CATEGORY;
     categoryTotalsMap.set(
       cat,
-      (categoryTotalsMap.get(cat) ?? 0) + toPrimary(e),
+      (categoryTotalsMap.get(cat) ?? 0) + toPrimary(e, primaryCurrency),
     );
   }
   const categoryTotals = CATEGORIES.map((c) => ({

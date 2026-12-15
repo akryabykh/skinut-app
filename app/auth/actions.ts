@@ -1,5 +1,7 @@
 "use server";
 
+import { headers } from "next/headers";
+import { safeNextPath } from "@/lib/auth-return";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -20,13 +22,12 @@ const signInSchema = z.object({
   password: z.string().min(1, "Введите пароль"),
 });
 
-function buildEmailRedirectTo(): string | undefined {
-  // Supabase needs an absolute URL to redirect to after the user clicks
-  // the email-confirmation link. We read it from NEXT_PUBLIC_SITE_URL.
-  // In local dev (no env set) this is undefined and Supabase falls back
-  // to the project's default Site URL configured in the dashboard.
-  if (!publicConfig.publicBaseUrl) return undefined;
-  return `${publicConfig.publicBaseUrl}/auth/callback`;
+async function buildEmailRedirectTo(next: string): Promise<string> {
+  const requestHeaders = await headers();
+  // Next server actions already enforce Origin/Host equality.
+  const origin = requestHeaders.get("origin") ?? publicConfig.publicBaseUrl;
+  if (!origin) throw new Error("Не настроен адрес приложения");
+  return `${origin}/auth/callback?next=${encodeURIComponent(safeNextPath(next))}`;
 }
 
 function collectFieldErrors(error: z.ZodError): Record<string, string> {
@@ -80,7 +81,7 @@ export async function signUp(
     password: parsed.data.password,
     options: {
       data: { display_name: parsed.data.displayName },
-      emailRedirectTo: buildEmailRedirectTo(),
+      emailRedirectTo: await buildEmailRedirectTo(safeNextPath(formData.get("next"))),
     },
   });
 
@@ -100,7 +101,7 @@ export async function signUp(
 
   // Sign-up always lands on /account so the new user immediately sees
   // their profile (no projects yet by definition).
-  redirect("/account");
+  redirect(safeNextPath(formData.get("next"), "/account"));
 }
 
 export async function signIn(
@@ -135,7 +136,7 @@ export async function signIn(
     };
   }
 
-  redirect(await landingPathAfterAuth());
+  redirect(formData.get("next") ? safeNextPath(formData.get("next")) : await landingPathAfterAuth());
 }
 
 export async function signOut() {
@@ -170,4 +171,25 @@ export async function signInWithGoogle() {
   }
 
   throw new Error("Supabase не вернул URL для Google OAuth");
+}
+
+export async function requestPasswordReset(_previous: AuthFormState, formData: FormData): Promise<AuthFormState> {
+  const email = z.string().email().safeParse(formData.get("email"));
+  if (!email.success) return { status: "error", message: "Введите корректный email", fieldErrors: {} };
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.auth.resetPasswordForEmail(email.data, { redirectTo: await buildEmailRedirectTo("/auth/reset-password") });
+  if (error) return { status: "error", message: "Не удалось отправить письмо. Повторите попытку позже.", fieldErrors: {} };
+  return { status: "success", message: "Если аккаунт с таким email существует, на него отправлена ссылка для восстановления пароля.", fieldErrors: {} };
+}
+export async function resetPassword(_previous: AuthFormState, formData: FormData): Promise<AuthFormState> {
+  const password = z.string().min(8).max(128).safeParse(formData.get("password"));
+  if (!password.success) return { status: "error", message: "Пароль должен содержать от 8 до 128 символов", fieldErrors: {} };
+  if (password.data !== formData.get("confirmation")) return { status: "error", message: "Пароли не совпадают", fieldErrors: {} };
+  const supabase = await createSupabaseServerClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { status: "error", message: "Ссылка истекла. Запросите новое письмо для восстановления.", fieldErrors: {} };
+  const { error } = await supabase.auth.updateUser({ password: password.data });
+  if (error) return { status: "error", message: "Не удалось обновить пароль. Откройте новую ссылку из письма и повторите попытку.", fieldErrors: {} };
+  await supabase.auth.signOut({ scope: "others" });
+  return { status: "success", message: "Пароль обновлён. Можно вернуться к проектам.", fieldErrors: {} };
 }

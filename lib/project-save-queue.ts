@@ -11,6 +11,7 @@ export class ProjectSaveQueue<T> {
   private pending: { value: T } | null = null;
   private running = false;
   private paused = false;
+  private writable = true;
 
   constructor(
     private version: string,
@@ -18,7 +19,21 @@ export class ProjectSaveQueue<T> {
     private onResult: (result: SaveResult, hasPending: boolean) => void,
   ) {}
 
+  get currentVersion() { return this.version; }
+  get busy() { return this.running || this.pending !== null; }
+  acceptVersion(version: string) {
+    if (this.running || this.pending || this.paused) return false;
+    this.version = version;
+    return true;
+  }
+  setWritable(value: boolean) {
+    this.writable = value;
+    if (!value) { this.pending = null; this.paused = false; }
+  }
+  stop() { this.setWritable(false); this.paused = true; }
+
   enqueue(value: T) {
+    if (!this.writable) return;
     this.pending = { value };
     void this.drain();
   }
@@ -29,10 +44,10 @@ export class ProjectSaveQueue<T> {
   }
 
   private async drain() {
-    if (this.running || this.paused) return;
+    if (this.running || this.paused || !this.writable) return;
     this.running = true;
     try {
-      while (this.pending && !this.paused) {
+      while (this.pending && !this.paused && this.writable) {
         const snapshot = this.pending;
         this.pending = null;
         let result: SaveResult;

@@ -1,5 +1,6 @@
 "use client";
 
+import { safeNextPath } from "@/lib/auth-return";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
@@ -36,6 +37,7 @@ function GoogleIcon() {
 
 type GoogleSignInButtonProps = {
   label?: string;
+  next?: string;
 };
 
 /**
@@ -56,6 +58,7 @@ type GoogleSignInButtonProps = {
  */
 export function GoogleSignInButton({
   label = "Войти через Google",
+  next,
 }: GoogleSignInButtonProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,7 +72,7 @@ export function GoogleSignInButton({
       const { data, error: oauthError } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
+          redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNextPath(next))}`,
         },
       });
       if (oauthError) throw oauthError;
