@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { formatRate } from "@/lib/rate-format";
 import { createProject, fetchCurrentRate } from "../actions";
 import {
   CURRENCIES,
@@ -63,7 +64,7 @@ export function NewProjectForm() {
 
   const inverseFormatted =
     marketRate && marketRate > 0
-      ? (1 / marketRate).toPrecision(4).replace(/\.?0+$/, "")
+      ? formatRate(1 / marketRate)
       : null;
 
   return (

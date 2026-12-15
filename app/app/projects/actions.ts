@@ -1,5 +1,6 @@
 "use server";
 
+import { projectPayloadSchema } from "@/lib/project-validation";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -466,6 +467,9 @@ export async function saveProjectPayload(
     throw new Error("Некорректный id");
   }
 
+  const checked = projectPayloadSchema.safeParse(payload);
+  if (!checked.success) return { ok: false, reason: "error", message: "Проверьте участников, суммы и валюты трат." };
+  payload = checked.data;
   const { supabase } = await requireUser();
 
   // Load project's currencies so we can validate & enrich.

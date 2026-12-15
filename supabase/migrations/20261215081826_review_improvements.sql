@@ -1,8 +1,14 @@
 begin;
+do $$ begin
+  if to_regprocedure('realtime.send(jsonb,text,text,boolean)') is null then raise exception 'Realtime Broadcast is unavailable: verify the Supabase Realtime installation before applying this migration'; end if;
+end $$;
 create schema if not exists private;
 revoke all on schema private from public, anon, authenticated;
 
 alter table public.app_projects add column if not exists status text not null default 'active' check (status in ('active','settling','archived'));
+alter table public.app_projects add column if not exists starts_on date;
+alter table public.app_projects add column if not exists ends_on date;
+alter table public.app_projects add constraint project_period_order check (ends_on is null or starts_on is null or ends_on >= starts_on);
 alter table public.app_projects add column if not exists live_token uuid not null default gen_random_uuid();
 alter table public.app_projects add column if not exists last_actor_id uuid references auth.users(id) on delete set null;
 
@@ -18,8 +24,8 @@ alter table private.project_preferences enable row level security;
 -- capability, and an editor must not mutate the cascading ownership FK.
 revoke select, update on public.app_projects from public, anon, authenticated;
 revoke select(edit_token), update(owner_id,id,created_at,updated_at,live_token,expires_at,last_actor_id) on public.app_projects from public, anon, authenticated;
-grant select(id,owner_id,name,payload,share_token,expires_at,primary_currency,secondary_currency,manual_rate,created_at,updated_at,status,live_token,last_actor_id) on public.app_projects to authenticated;
-grant update(name,payload,primary_currency,secondary_currency,manual_rate,share_token,edit_token,status) on public.app_projects to authenticated;
+grant select(id,owner_id,name,payload,share_token,expires_at,primary_currency,secondary_currency,manual_rate,created_at,updated_at,status,live_token,last_actor_id,starts_on,ends_on) on public.app_projects to authenticated;
+grant update(name,payload,primary_currency,secondary_currency,manual_rate,share_token,edit_token,status,starts_on,ends_on) on public.app_projects to authenticated;
 
 create or replace function public.get_project_links(p_project_id uuid)
 returns table(edit_token uuid,share_token uuid) language plpgsql security definer set search_path=public as $$
@@ -104,7 +110,8 @@ begin
   if tg_table_schema='public' and tg_table_name='app_projects' then
     if new.payload is not distinct from old.payload and new.name is not distinct from old.name
       and new.primary_currency is not distinct from old.primary_currency and new.secondary_currency is not distinct from old.secondary_currency
-      and new.manual_rate is not distinct from old.manual_rate and new.status is not distinct from old.status then
+      and new.manual_rate is not distinct from old.manual_rate and new.status is not distinct from old.status
+      and new.starts_on is not distinct from old.starts_on and new.ends_on is not distinct from old.ends_on then
       new.updated_at:=old.updated_at; return new;
     end if;
     new.last_actor_id:=auth.uid();
@@ -174,7 +181,7 @@ begin
       from public.project_members m left join public.profiles pr on pr.id=m.user_id where m.project_id=p.id;
   end if;
   return jsonb_build_object('id',p.id,'name',p.name,'payload',body,'primary_currency',p.primary_currency,'secondary_currency',p.secondary_currency,'manual_rate',p.manual_rate,
-    'updated_at',p.updated_at,'live_token',p.live_token,'expires_at',p.expires_at,'is_claimed',p.owner_id is not null,'status',p.status,'share_token',p.share_token,
+    'starts_on',p.starts_on,'ends_on',p.ends_on,'updated_at',p.updated_at,'live_token',p.live_token,'expires_at',p.expires_at,'is_claimed',p.owner_id is not null,'status',p.status,'share_token',p.share_token,
     'can_edit',p_token is not null or coalesce(r in ('owner','editor'),false),'role',r,'members',coalesce(members,'[]'),
     'profile',jsonb_build_object('display_name',own.display_name,'avatar_url',own.avatar_url,'email',own.email,'id',auth.uid()));
 end; $$;
@@ -185,7 +192,7 @@ create or replace function public.get_project_index()
 returns jsonb language sql stable security definer set search_path=public,pg_temp as $$
   select coalesce(jsonb_agg(item order by item->>'updated_at' desc),'[]') from (
     select jsonb_build_object('id',p.id,'name',p.name,'updated_at',p.updated_at,'status',p.status,'primary_currency',p.primary_currency,'secondary_currency',p.secondary_currency,
-      'role',m.role,'member_count',(select count(*) from project_members pm where pm.project_id=p.id),
+      'starts_on',p.starts_on,'ends_on',p.ends_on,'live_token',p.live_token,'role',m.role,'member_count',(select count(*) from project_members pm where pm.project_id=p.id),
       'pinned',coalesce(pref.pinned,false),'last_actor',coalesce(pr.display_name,'Участник'),
       'expense_count',case when jsonb_typeof(p.payload->'expenses')='array' then jsonb_array_length(p.payload->'expenses') else 0 end) as item
     from public.app_projects p join public.project_members m on m.project_id=p.id and m.user_id=auth.uid()
@@ -207,18 +214,6 @@ end; $$;
 revoke all on function public.set_project_pin(uuid,boolean) from public,anon;
 grant execute on function public.set_project_pin(uuid,boolean) to authenticated;
 
--- A self-demotion must not bypass the transfer operation and leave no owner.
-create or replace function private.guard_member_role()
-returns trigger language plpgsql security definer set search_path=public,pg_temp as $$
-begin
-  if tg_op='UPDATE' and (new.project_id<>old.project_id or new.user_id<>old.user_id) then raise exception 'Нельзя перенести членство'; end if;
-  if tg_op='UPDATE' and new.role='owner' and old.role<>'owner' then
-    if current_user<>'postgres' then null; end if;
-    -- Only the definer transfer function updates both roles and owner_id;
-    -- direct API ownership changes are disallowed by column grants below.
-  end if;
-  return new;
-end; $$;
 -- Owners may manage editors/viewers, but ownership roles are RPC-only.
 revoke update,insert on public.project_members from authenticated;
 grant update(role) on public.project_members to authenticated;
@@ -230,4 +225,17 @@ grant insert(project_id,user_id,role) on public.project_members to authenticated
 drop policy if exists "Owners can add members" on public.project_members;
 create policy "Owners can add members" on public.project_members for insert to authenticated
   with check(public.has_project_role(project_id,auth.uid(),'owner') and role in ('editor','viewer'));
+create or replace function public.create_project_copy(p_name text,p_payload jsonb,p_primary text,p_secondary text default null,p_rate double precision default null)
+returns jsonb language plpgsql security definer set search_path=public,pg_temp as $$
+declare v_id uuid; v_token uuid; v_name text;
+begin
+  v_name:=left(coalesce(nullif(trim(p_name),''),'Расчёт')||' — копия',120);
+  if auth.uid() is null then v_token:=gen_random_uuid(); end if;
+  insert into public.app_projects(owner_id,name,payload,primary_currency,secondary_currency,manual_rate,edit_token,expires_at)
+    values(auth.uid(),v_name,jsonb_set(p_payload,'{projectName}',to_jsonb(v_name)),p_primary,p_secondary,p_rate,v_token,
+      case when auth.uid() is null then now()+interval '30 days' else null end) returning id into v_id;
+  return jsonb_build_object('id',v_id,'token',v_token);
+end; $$;
+revoke all on function public.create_project_copy(text,jsonb,text,text,double precision) from public;
+grant execute on function public.create_project_copy(text,jsonb,text,text,double precision) to anon,authenticated;
 commit;

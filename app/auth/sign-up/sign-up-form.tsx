@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { authLink } from "@/lib/auth-return";
 import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,7 +9,7 @@ import { GoogleSignInButton } from "@/components/auth/google-sign-in-button";
 import { signUp } from "../actions";
 import { emptyAuthFormState } from "../state";
 
-export function SignUpForm() {
+export function SignUpForm({ next }: { next?: string }) {
   const [state, formAction, pending] = useActionState(signUp, emptyAuthFormState);
 
   // When Supabase requires email confirmation, the server action returns
@@ -25,7 +26,7 @@ export function SignUpForm() {
         <p className="text-[0.92rem] text-muted text-center">
           Уже подтвердили?{" "}
           <Link
-            href="/auth/sign-in"
+            href={authLink("/auth/sign-in", next)}
             className="text-accent font-semibold hover:text-accent-dark transition-colors"
           >
             Войти
@@ -37,7 +38,7 @@ export function SignUpForm() {
 
   return (
     <div className="grid gap-4">
-      <GoogleSignInButton label="Регистрация через Google" />
+      <GoogleSignInButton next={next} label="Регистрация через Google" />
       <div className="flex items-center gap-3" aria-hidden="true">
         <span className="flex-1 h-px bg-line" />
         <span className="text-[0.78rem] text-muted uppercase tracking-[0.08em]">
@@ -46,6 +47,7 @@ export function SignUpForm() {
         <span className="flex-1 h-px bg-line" />
       </div>
       <form action={formAction} className="grid gap-4" noValidate>
+      <input type="hidden" name="next" value={next ?? "/app/projects"} />
       <label className="grid gap-1.5">
         <span className="text-[0.82rem] font-medium text-muted">Имя</span>
         <Input
@@ -113,7 +115,7 @@ export function SignUpForm() {
       <p className="text-[0.92rem] text-muted text-center mt-1">
         Уже есть аккаунт?{" "}
         <Link
-          href="/auth/sign-in"
+          href={authLink("/auth/sign-in", next)}
           className="text-accent font-semibold hover:text-accent-dark transition-colors"
         >
           Войти

@@ -29,7 +29,6 @@ type ShareProjectButtonProps = {
  */
 export function ShareProjectButton({
   projectId,
-  shareToken,
   onCopied,
   onCopyFailed,
   onError,
@@ -40,7 +39,7 @@ export function ShareProjectButton({
     if (busy) return;
     setBusy(true);
     try {
-      const token = shareToken ?? (await ensureShareToken(projectId));
+      const token = await ensureShareToken(projectId);
       const url = `${window.location.origin}/share/${token}`;
       try {
         await navigator.clipboard.writeText(url);
@@ -64,7 +63,7 @@ export function ShareProjectButton({
       type="button"
       onClick={handleClick}
       disabled={busy}
-      aria-label="Поделиться проектом"
+      aria-label="Поделиться итогом проекта"
       className="inline-flex items-center justify-center gap-1.5 h-10 sm:h-9 px-2 sm:px-3 rounded-control border border-line bg-white text-ink hover:border-[#D4D4D8] hover:bg-[#F4F4F1] transition-colors disabled:opacity-60"
     >
       {busy ? (
@@ -73,7 +72,7 @@ export function ShareProjectButton({
         <Share2 size={16} aria-hidden="true" />
       )}
       <span className="hidden sm:inline text-[0.88rem] font-semibold">
-        Поделиться
+        Показать итог
       </span>
     </button>
   );

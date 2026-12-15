@@ -51,6 +51,11 @@ export type Database = {
           primary_currency: string;
           secondary_currency: string | null;
           manual_rate: number | null;
+          starts_on: string | null;
+          ends_on: string | null;
+          status: "active" | "settling" | "archived";
+          live_token: string;
+          last_actor_id: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -65,6 +70,9 @@ export type Database = {
           primary_currency?: string;
           secondary_currency?: string | null;
           manual_rate?: number | null;
+          starts_on?: string | null;
+          ends_on?: string | null;
+          status?: "active" | "settling" | "archived";
           created_at?: string;
           updated_at?: string;
         };
@@ -79,6 +87,9 @@ export type Database = {
           primary_currency?: string;
           secondary_currency?: string | null;
           manual_rate?: number | null;
+          starts_on?: string | null;
+          ends_on?: string | null;
+          status?: "active" | "settling" | "archived";
           created_at?: string;
           updated_at?: string;
         };
@@ -129,6 +140,11 @@ export type Database = {
     };
     Views: { [_ in never]: never };
     Functions: {
+      create_project_copy: { Args: { p_name: string; p_payload: Json; p_primary: string; p_secondary: string | null; p_rate: number | null }; Returns: Json };
+      get_project_snapshot: { Args: { p_project_id?: string | null; p_token?: string | null }; Returns: Json };
+      get_project_index: { Args: Record<string, never>; Returns: Json };
+      get_project_links: { Args: { p_project_id: string }; Returns: { edit_token: string | null; share_token: string | null }[] };
+      set_project_pin: { Args: { p_project_id: string; p_pinned: boolean }; Returns: undefined };
       is_project_member: {
         Args: { p_project_id: string; p_user_id: string };
         Returns: boolean;

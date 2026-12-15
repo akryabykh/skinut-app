@@ -1,3 +1,4 @@
+import { safeNextPath } from "@/lib/auth-return";
 import { NextResponse, type NextRequest } from "next/server";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -28,6 +29,6 @@ export async function GET(request: NextRequest) {
   }
 
   // Only allow internal redirects to avoid open-redirect attacks.
-  const target = next && next.startsWith("/") ? next : "/app/projects";
+  const target = safeNextPath(next);
   return NextResponse.redirect(`${origin}${target}`);
 }

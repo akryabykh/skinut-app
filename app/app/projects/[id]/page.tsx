@@ -3,11 +3,13 @@ import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { AppHeader } from "@/components/app-header/app-header";
 import { LinkButton } from "@/components/ui/button";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createSupabaseServerClient, getCurrentUser } from "@/lib/supabase/server";
+import { getProjectSnapshot } from "../live-actions";
 import { getCurrency } from "@/lib/currencies";
 import type { Expense, Person } from "@/lib/split-calculator";
-import { listProjectMembers } from "../members-actions";
+
 import { ROLE_LABEL_RU } from "../members-state";
+import { ProjectWorkflow } from "@/components/projects/project-workflow";
 import { ProjectManagement } from "./project-management";
 
 type Params = Promise<{ id: string }>;
@@ -19,48 +21,18 @@ export default async function ProjectDetailPage({
 }) {
   const { id } = await params;
 
+  const user = await getCurrentUser();
+  if (!user) redirect("/auth/sign-in");
+  const project = await getProjectSnapshot({ id });
+  if (!project || !project.role) notFound();
+  const members = project.members;
+  const myMembership = { role: project.role };
+  const myEmail = project.profile.email ?? user.email ?? "—";
+  const myDisplayName = project.profile.display_name ?? "Участник";
+  const myAvatarUrl = project.profile.avatar_url;
   const supabase = await createSupabaseServerClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) {
-    redirect("/auth/sign-in");
-  }
-
-  const { data: project } = await supabase
-    .from("app_projects")
-    .select(
-      "id, name, share_token, edit_token, primary_currency, secondary_currency, manual_rate, payload",
-    )
-    .eq("id", id)
-    .maybeSingle();
-
-  // notFound covers both "doesn't exist" and "RLS hid it because you
-  // aren't a member" — both look the same to the user and that's fine.
-  if (!project) {
-    notFound();
-  }
-
-  const members = await listProjectMembers(project.id);
-  const myMembership = members.find((m) => m.user_id === user.id);
-  if (!myMembership) {
-    notFound();
-  }
-
-  // Load own profile for AppHeader user menu.
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("display_name, email, avatar_url")
-    .eq("id", user.id)
-    .maybeSingle();
-  const myEmail = user.email ?? profile?.email ?? "—";
-  const myFallbackName =
-    user.email && user.email.includes("@")
-      ? user.email.split("@")[0]
-      : "Пользователь";
-  const myDisplayName = profile?.display_name ?? myFallbackName;
-  const myAvatarUrl = profile?.avatar_url ?? null;
-
+  const links = project.can_edit ? await supabase.rpc("get_project_links", { p_project_id: id }) : null;
+  if (links?.error) throw new Error("Не удалось загрузить настройки ссылок");
   const primary = project.primary_currency ?? "RUB";
   const secondary = project.secondary_currency;
   const primaryInfo = getCurrency(primary);
@@ -138,11 +110,12 @@ export default async function ProjectDetailPage({
           </div>
         </div>
 
+        {project.can_edit ? <ProjectWorkflow project={project} /> : null}
         <ProjectManagement
           projectId={project.id}
           projectName={project.name}
           shareToken={project.share_token}
-          editToken={project.edit_token}
+          editToken={links?.data?.[0]?.edit_token ?? null}
           members={members}
           currentUserId={user.id}
           myRole={myMembership.role}

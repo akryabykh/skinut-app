@@ -368,7 +368,7 @@ export function ProjectManagement({
       <Card className="!p-6">
         <div className="flex items-center justify-between gap-3 mb-4">
           <h2 className="text-[1.15rem] font-bold tracking-[-0.01em] text-ink">
-            Участники
+            Доступ к проекту
           </h2>
           <span className="inline-flex items-center h-6 px-2 rounded-full bg-[#F4F4F1] text-muted text-[0.78rem] font-semibold">
             {members.length}

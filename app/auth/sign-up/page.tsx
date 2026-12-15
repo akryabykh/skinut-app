@@ -1,17 +1,19 @@
+import { safeNextPath } from "@/lib/auth-return";
 import { redirect } from "next/navigation";
 import { Brand } from "@/components/brand";
 import { Card } from "@/components/ui/card";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { SignUpForm } from "./sign-up-form";
 
-export default async function SignUpPage() {
+export default async function SignUpPage({ searchParams }: { searchParams?: Promise<{ next?: string }> }) {
+  const next = safeNextPath((await searchParams)?.next);
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   if (user) {
-    redirect("/account");
+    redirect(next);
   }
 
   return (
@@ -30,7 +32,7 @@ export default async function SignUpPage() {
           Аккаунт нужен, чтобы сохранять проекты и историю трат на ваших
           устройствах.
         </p>
-        <SignUpForm />
+        <SignUpForm next={next} />
       </Card>
     </main>
   );

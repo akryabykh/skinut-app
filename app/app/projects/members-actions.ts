@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { getProjectSnapshot } from "./live-actions";
 import type { MemberInfo, MembersFormState } from "./members-state";
 
 async function requireUser() {
@@ -23,37 +24,9 @@ async function requireUser() {
 export async function listProjectMembers(
   projectId: string,
 ): Promise<MemberInfo[]> {
-  const { supabase } = await requireUser();
-
-  const { data: members, error } = await supabase
-    .from("project_members")
-    .select("user_id, role, created_at")
-    .eq("project_id", projectId)
-    .order("created_at", { ascending: true });
-  if (error) throw new Error(error.message);
-
-  const ids = (members ?? []).map((m) => m.user_id);
-  if (ids.length === 0) return [];
-
-  const { data: profiles } = await supabase
-    .from("profiles")
-    .select("id, email, display_name")
-    .in("id", ids);
-
-  const profileById = new Map(
-    (profiles ?? []).map((p) => [p.id, p] as const),
-  );
-
-  return (members ?? []).map((m) => {
-    const profile = profileById.get(m.user_id);
-    return {
-      user_id: m.user_id,
-      role: m.role,
-      email: profile?.email ?? null,
-      display_name: profile?.display_name ?? null,
-      joined_at: m.created_at,
-    };
-  });
+  const snapshot = await getProjectSnapshot({ id: projectId });
+  if (!snapshot) throw new Error("Проект недоступен");
+  return snapshot.members;
 }
 
 // ============================================================
