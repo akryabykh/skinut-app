@@ -9,7 +9,11 @@ export async function getProjectsHome(): Promise<ProjectsHomeData> {
   const started = performance.now();
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.rpc("get_project_index", {});
-  if (error) throw new Error("Не удалось загрузить список проектов. Повторите попытку.");
+  if (error) {
+    console.error("[projects-home] index RPC failed", { code: error.code });
+    if (error.code === "PGRST202") throw new Error("PROJECT_SCHEMA_NOT_READY");
+    throw new Error("Не удалось загрузить список проектов. Повторите попытку.");
+  }
   const items = data as unknown as ProjectIndexItem[];
   const featured = selectFeaturedProject(items);
   const snapshot = featured ? await getProjectSnapshot({ id: featured.id }) : null;
